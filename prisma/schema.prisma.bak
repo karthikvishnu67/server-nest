@@ -1,0 +1,199 @@
+  generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id         String   @id @default(uuid())
+  email      String   @unique
+  password   String
+  googleId   String? @unique
+  name       String?
+  role       UserRole @default(CUSTOMER)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // relations
+  orders     Order[]
+  retailer   Retailer?  @relation(name: "RetailerOwner")
+  wholesaler Wholesaler? @relation(name: "WholesalerOwner")
+  cart       Cart?
+}
+
+model Retailer {
+  id         String   @id @default(uuid())
+  name       String
+  ownerId    String   @unique
+  owner      User     @relation(name: "RetailerOwner", fields: [ownerId], references: [id])
+  metadata   Json?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  wholesaleOrders WholesaleOrder[]
+}
+
+model Wholesaler {
+  id        String   @id @default(uuid())
+  name      String
+  ownerId   String?  @unique
+  owner     User?    @relation(name: "WholesalerOwner", fields: [ownerId], references: [id])
+  metadata  Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  wholesaleProducts WholesaleProduct[]
+  incomingOrders    WholesaleOrder[] @relation(name: "WholesaleTarget")
+}
+
+model Category {
+  id        String   @id @default(uuid())
+  name      String   @unique
+  metadata  Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  products  Product[]
+}
+
+model Product {
+  id          String     @id @default(uuid())
+  title       String
+  description String?
+  price       Float
+  stock       Int        @default(0)
+  imageUrl    String?    // optional image URL
+  availableFrom DateTime? // optional availability date
+  region      String?
+  metadata    Json?
+  categoryId  String? 
+  category    Category?  @relation(fields: [categoryId], references: [id])
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  orderItems  OrderItem[]
+  wholesaleProducts WholesaleProduct[]
+  cartItems   CartItem[]
+}
+
+model WholesaleProduct {
+  id             String   @id @default(uuid())
+  wholesalerId   String
+  wholesaler     Wholesaler @relation(fields: [wholesalerId], references: [id])
+  productId      String
+  product        Product   @relation(fields: [productId], references: [id])
+  wholesalePrice Float
+  stock          Int      @default(0)
+  metadata       Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  orderItems     WholesaleOrderItem[]
+}
+
+model Cart {
+  id        String     @id @default(uuid())
+  userId    String     @unique
+  user      User       @relation(fields: [userId], references: [id])
+  items     CartItem[]
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+}
+
+model CartItem {
+  id        String  @id @default(uuid())
+  cartId    String
+  cart      Cart    @relation(fields: [cartId], references: [id])
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+  quantity  Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Order {
+  id         String      @id @default(uuid())
+  customerId String
+  customer   User        @relation(fields: [customerId], references: [id])
+  total      Float
+  status     OrderStatus @default(PENDING)
+  items      OrderItem[]
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+}
+
+model OrderItem {
+  id        String  @id @default(uuid())
+  orderId   String
+  order     Order   @relation(fields: [orderId], references: [id])
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+  quantity  Int
+  price     Float
+}
+
+model WholesaleOrder {
+  id            String    @id @default(uuid())
+  retailerId    String
+  retailer      Retailer  @relation(fields: [retailerId], references: [id])
+  wholesalerId  String
+  wholesaler    Wholesaler @relation(name: "WholesaleTarget", fields: [wholesalerId], references: [id])
+  status        WholesaleOrderStatus @default(PENDING)
+  invoiceTotal  Float?
+  deliveryDate  DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  items         WholesaleOrderItem[]
+}
+
+model WholesaleOrderItem {
+  id                 String  @id @default(uuid())
+  wholesaleOrderId   String
+  wholesaleOrder     WholesaleOrder @relation(fields: [wholesaleOrderId], references: [id])
+  wholesaleProductId String
+  wholesaleProduct   WholesaleProduct @relation(fields: [wholesaleProductId], references: [id])
+  quantity           Int
+  unitPrice          Float
+  totalPrice         Float
+}
+
+enum UserRole {
+  CUSTOMER
+  RETAILER
+  WHOLESALER
+  ADMIN
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+enum WholesaleOrderStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  FULFILLED
+  CANCELLED
+}
+//
+// OTP model for email-based one-time codes
+//
+model OtpCode {
+  id        String   @id @default(uuid())
+  email     String
+  code      String
+  tries     Int      @default(0)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  used      Boolean  @default(false)
+
+  @@index([email])
+}

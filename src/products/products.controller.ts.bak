@@ -1,0 +1,43 @@
+import { Controller, Get, Query, Param, DefaultValuePipe, ParseIntPipe, NotFoundException } from '@nestjs/common';
+import { ProductsService } from './products.service';
+
+@Controller('products')
+export class ProductsController {
+  constructor(private readonly svc: ProductsService) {}
+
+  @Get()
+  async list(
+    @Query('categoryId') categoryId?: string,
+    @Query('q') q?: string,
+    @Query('minPrice') minPrice?: string,
+    @Query('maxPrice') maxPrice?: string,
+    @Query('inStock') inStock?: string,
+    @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit?: number,
+    @Query('offset', new DefaultValuePipe(0), ParseIntPipe) offset?: number,
+  ) {
+    const payload = {
+      categoryId,
+      q,
+      minPrice: minPrice ? Number(minPrice) : undefined,
+      maxPrice: maxPrice ? Number(maxPrice) : undefined,
+      inStock: inStock === 'true' ? true : undefined,
+      limit,
+      offset,
+    };
+    return this.svc.listProducts(payload);
+  }
+
+  @Get(':id')
+  async details(@Param('id') id: string) {
+    const p = await this.svc.getProductDetails(id);
+    if (!p) throw new NotFoundException('Product not found');
+    return p;
+  }
+
+  @Get(':id/cheapest-offer')
+  async cheapestOffer(@Param('id') id: string) {
+    const o = await this.svc.getCheapestOffer(id);
+    if (!o) throw new NotFoundException('No available offers for this product');
+    return o;
+  }
+}

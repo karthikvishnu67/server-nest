@@ -1,0 +1,130 @@
+import { Injectable } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+
+@Injectable()
+export class ProductsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async listProducts(filters: {
+    categoryId?: string;
+    q?: string;
+    minPrice?: number;
+    maxPrice?: number;
+    inStock?: boolean;
+    limit?: number;
+    offset?: number;
+  }) {
+    const {
+      categoryId, q, minPrice, maxPrice, inStock, limit = 20, offset = 0,
+    } = filters;
+
+    const where: any = {};
+
+    if (categoryId) where.categoryId = categoryId;
+    if (q) {
+      where.OR = [
+        { title: { contains: q, mode: 'insensitive' } },
+        { description: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+    if (typeof minPrice === 'number' || typeof maxPrice === 'number') {
+      where.price = {};
+      if (typeof minPrice === 'number') where.price.gte = minPrice;
+      if (typeof maxPrice === 'number') where.price.lte = maxPrice;
+    }
+    if (inStock === true) where.stock = { gt: 0 };
+
+    const [items, total] = await Promise.all([
+      this.prisma.product.findMany({
+        where,
+        skip: offset,
+        take: limit,
+        orderBy: { updatedAt: 'desc' },
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          price: true,
+          stock: true,
+          imageUrl: true,
+          availableFrom: true,
+          metadata: true,
+          categoryId: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
+      this.prisma.product.count({ where }),
+    ]);
+
+    return { items, total, limit, offset };
+  }
+
+  async getProductDetails(productId: string) {
+    const product = await this.prisma.product.findUnique({
+      where: { id: productId },
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        price: true,
+        stock: true,
+        imageUrl: true,
+        availableFrom: true,
+        metadata: true,
+        categoryId: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    if (!product) return null;
+
+    const wholesaleProducts = await this.prisma.wholesaleProduct.findMany({
+      where: { productId },
+      include: {
+        wholesaler: { select: { id: true, name: true, metadata: true } },
+      },
+    });
+
+    const offers = wholesaleProducts.map(wp => ({
+      wholesaleProductId: wp.id,
+      wholesalerId: wp.wholesalerId,
+      wholesalerName: wp.wholesaler?.name ?? null,
+      wholesalerMetadata: wp.wholesaler?.metadata ?? null,
+      wholesalePrice: wp.wholesalePrice,
+      stock: wp.stock,
+      metadata: wp.metadata,
+    }));
+
+    return { ...product, offers };
+  }
+
+  // returns the cheapest available wholesaler offer (stock > 0) for a product
+  async getCheapestOffer(productId: string) {
+    const offers = await this.prisma.wholesaleProduct.findMany({
+      where: { productId, stock: { gt: 0 } },
+      include: { wholesaler: { select: { id: true, name: true, metadata: true } } },
+    });
+
+    if (!offers || offers.length === 0) return null;
+
+    // pick smallest wholesalePrice; tie-breaker: larger stock
+    offers.sort((a, b) => {
+      if (a.wholesalePrice !== b.wholesalePrice) return a.wholesalePrice - b.wholesalePrice;
+      return b.stock - a.stock;
+    });
+
+    const best = offers[0];
+
+    return {
+      wholesaleProductId: best.id,
+      wholesalerId: best.wholesalerId,
+      wholesalerName: best.wholesaler?.name ?? null,
+      wholesalerMetadata: best.wholesaler?.metadata ?? null,
+      wholesalePrice: best.wholesalePrice,
+      stock: best.stock,
+      metadata: best.metadata,
+    };
+  }
+}

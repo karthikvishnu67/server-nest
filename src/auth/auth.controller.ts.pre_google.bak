@@ -1,0 +1,77 @@
+import { Controller, Post, Body, BadRequestException, HttpCode, HttpStatus } from '@nestjs/common';
+import { AuthService } from './auth.service';
+import { UsersService } from '../users/users.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { MailerService } from './mailer.service';
+import { OtpService } from './otp.service';
+import { RequestOtpDto } from './dto/request-otp.dto';
+import { VerifyOtpDto } from './dto/verify-otp.dto';
+import { UserRole } from '@prisma/client';
+
+@Controller('auth')
+export class AuthController {
+  private otpSvc: OtpService;
+  private mailer: MailerService;
+
+  constructor(
+    private authService: AuthService,
+    private usersService: UsersService,
+    private prisma: PrismaService,
+  ) {
+    this.mailer = new MailerService();
+    this.otpSvc = new OtpService(this.prisma, this.mailer);
+  }
+
+  @Post('register')
+  async register(@Body() dto: any) {
+    const exists = await this.usersService.findByEmail(dto.email);
+    if (exists) throw new BadRequestException('Email already exists');
+    const user = await this.usersService.createUser(dto as any);
+    return { id: user.id, email: user.email, name: user.name };
+  }
+
+  @Post('login')
+  async login(@Body() body: { email: string; password: string }) {
+    const user = await this.authService.validateUser(body.email, body.password);
+    if (!user) throw new BadRequestException('Invalid credentials');
+    return this.authService.login(user);
+  }
+
+  // --- OTP endpoints ---
+
+  @HttpCode(HttpStatus.OK)
+  @Post('request-otp')
+  async requestOtp(@Body() body: RequestOtpDto) {
+    if (!body?.email) throw new BadRequestException('email required');
+
+    // ensure user exists (create minimal user record if not)
+    let user = await this.usersService.findByEmail(body.email);
+    if (!user) {
+      // create a minimal user with random password and requested role (defaults to CUSTOMER)
+      const role = (body.role as UserRole) || UserRole.CUSTOMER;
+      user = await this.usersService.createUser({ email: body.email, password: Math.random().toString(36).slice(2), name: null, role });
+    }
+
+    await this.otpSvc.requestOtp(body.email);
+    return { ok: true, message: 'OTP sent (check email/console)' };
+  }
+
+  @HttpCode(HttpStatus.CREATED)
+  @Post('verify-otp')
+  async verifyOtp(@Body() body: VerifyOtpDto) {
+    if (!body?.email || !body?.code) throw new BadRequestException('email and code required');
+    const res = await this.otpSvc.verifyOtp(body.email, body.code);
+    if (!res.ok) throw new BadRequestException(res.reason || 'Invalid code');
+
+    // ensure user exists and has role (verify may be called for an existing account)
+    let user = await this.usersService.findByEmail(body.email);
+    if (!user) {
+      // if role present in verify payload use it, otherwise default to CUSTOMER
+      const role = (body.role as UserRole) || UserRole.CUSTOMER;
+      user = await this.usersService.createUser({ email: body.email, password: Math.random().toString(36).slice(2), name: null, role });
+    }
+
+    // use existing authService.login to return token payload consistent with other flows
+    return this.authService.login(user);
+  }
+}
